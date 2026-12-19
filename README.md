@@ -2,6 +2,8 @@
 
 A single-file, zero-dependency **WebGL / GLSL** simulation of a spinning, Kerr-inspired black hole: gravitational lensing, a Doppler-beamed accretion disk, and a razor-thin photon ring, rendered in real time in a fragment shader.
 
+![WebGL black hole simulation preview](preview.png)
+
 ## Live Demo
 
 👉 **https://horizonsmith.github.io/webgl-black-hole-simulation/**
