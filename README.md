@@ -84,6 +84,11 @@ Use it with `[black_hole]` in any page or block.
   - `uv *= 1.0 - 0.16 * uScroll`: scroll-zoom strength
 - For low-end devices, lower `MAX_STEPS` (for example, 70).
 
+## Inspiration & References
+
+- Visual concepts inspired by James, von Tunzelmann, Franklin & Thorne (2015), *Gravitational lensing by spinning black holes in astrophysics, and in the movie Interstellar*, Classical and Quantum Gravity 32, 065001 ([arXiv:1502.03808](https://arxiv.org/abs/1502.03808)).
+- This is an original, zero-dependency, real-time GLSL visual approximation, not a full Kerr geodesic or ray-bundle solver.
+
 ## License
 
 Released under the [MIT License](LICENSE). Copyright © 2026 Rajkumar ([@horizonsmith](https://github.com/horizonsmith)).
