@@ -1,0 +1,305 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#020307">
+<title>WebGL Black Hole Simulation</title>
+<style>
+:root { color-scheme: dark; }
+* { box-sizing: border-box; }
+html, body { margin: 0; min-height: 100%; background: #020307; color: #fff; font-family: Inter, system-ui, sans-serif; }
+.hero { position: relative; isolation: isolate; width: 100%; min-height: 660px; height: 100vh; overflow: hidden; background: #020307; }
+#bhCanvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; z-index: 0; }
+</style>
+</head>
+<body>
+<section class="hero" id="home">
+<canvas id="bhCanvas" aria-hidden="true"></canvas>
+</section>
+<script>
+(()=>{'use strict';
+const hero = document.getElementById('home'), canvas = document.getElementById('bhCanvas');
+if (!hero || !canvas) return;
+
+const gl = canvas.getContext('webgl', { alpha: false, antialias: false, powerPreference: 'high-performance' });
+if (!gl) return;
+
+const vertex = `attribute vec2 aPosition; void main(){ gl_Position = vec4(aPosition, 0.0, 1.0); }`;
+
+const fragment = `
+precision highp float;
+uniform vec2 uResolution;
+uniform float uTime;
+uniform vec2 uMouse;
+uniform float uScroll;
+
+#define MAX_STEPS 110
+#define RS 1.0
+#define RIN 1.58
+#define ROUT 5.6
+
+float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123); }
+
+float noise(vec2 p){
+    vec2 i = floor(p); vec2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x),
+               mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+
+float fbm(vec2 p){
+    float v = 0.0, a = 0.5;
+    for(int i = 0; i < 4; i++){
+        v += a * noise(p);
+        p = p * 2.08 + vec2(17.1, 9.2);
+        a *= 0.48;
+    }
+    return v;
+}
+
+vec3 starfield(vec3 d){
+    float lon = atan(d.z, d.x), lat = asin(clamp(d.y, -1.0, 1.0));
+    vec2 p = vec2(lon, lat);
+    vec3 c = vec3(0.001, 0.002, 0.005);
+    for(int k = 0; k < 3; k++){
+        float scale = vec3(90.0, 180.0, 360.0)[k];
+        vec2 g = p * scale + float(k) * 31.7;
+        vec2 id = floor(g), f = fract(g) - 0.5;
+        float h = hash(id);
+        vec2 off = (vec2(hash(id + 3.1), hash(id + 7.7)) - 0.5) * 0.72;
+        float d0 = length(f - off);
+        float star = (1.0 - smoothstep(0.0, 0.045, d0)) * step(0.965, h);
+        float tw = 0.72 + 0.28 * sin(uTime * (1.0 + h * 2.5) + h * 80.0);
+        c += star * tw * mix(vec3(0.55, 0.7, 1.0), vec3(1.0, 0.78, 0.53), hash(id + 4.0));
+    }
+    return c;
+}
+
+// Einstein Radial Gravitational Deflection
+vec3 rayAccel(vec3 p, vec3 v){
+    float r = max(length(p), 0.08);
+    vec3 h = cross(p, v);
+    float h2 = dot(h, h);
+    return - (1.5 * RS * h2 / (r * r * r * r * r * r)) * p;
+}
+
+vec4 sampleDisk(vec3 hit, vec3 ray){
+    float r = length(hit.xz);
+    if(r < RIN || r > ROUT) return vec4(0.0);
+
+    float x = (r - RIN) / (ROUT - RIN);
+    float phi = atan(hit.z, hit.x);
+    float omega = 1.25 / (pow(r, 1.5) + 0.1);
+    
+    // Counter-clockwise spin: Left side moves towards observer (Doppler Boost)
+    float phase = phi + uTime * omega * 0.75;
+    
+    // Keplerian fibrous filaments (Image 2 style)
+    float broad = fbm(vec2(r * 5.2, phase * 3.6));
+    float fil   = fbm(vec2(r * 22.0, phase * 13.0));
+    float fine  = noise(vec2(r * 65.0, phase * 30.0));
+    
+    float innerProfile = exp(-x * 2.2) * smoothstep(0.0, 0.035, x);
+    float bands = 0.42 + 0.82 * broad + 0.44 * fil + 0.16 * fine;
+    
+    // Golden-amber incandescent gradient (Image 1 style)
+    vec3 hot  = vec3(1.0, 0.98, 0.90);
+    vec3 gold = vec3(1.0, 0.56, 0.14);
+    vec3 rust = vec3(0.55, 0.10, 0.015);
+    vec3 col = mix(hot, gold, smoothstep(0.02, 0.42, x));
+    col = mix(col, rust, smoothstep(0.42, 1.0, x));
+    
+    // Relativistic Doppler Beaming (Liouville g^3)
+    vec3 tangent = normalize(vec3(hit.z, 0.0, -hit.x));
+    float beta = clamp(0.52 / sqrt(r), 0.02, 0.52);
+    float mu = dot(tangent, -ray);
+    float doppler = pow(clamp(sqrt(1.0 - beta * beta) / (1.0 - beta * mu), 0.28, 2.7), 3.0);
+    
+    float grav = sqrt(max(1.0 - RS / max(r, 0.85), 0.08));
+    float redshift = pow(grav, 3.0);
+    
+    float density = innerProfile * bands;
+    float alpha = clamp(density * 1.6, 0.0, 0.95);
+    vec3 rgb = col * density * 2.0 * doppler * redshift;
+    
+    return vec4(rgb, alpha);
+}
+
+void main(){
+    float isMobile = step(uResolution.x, uResolution.y);
+    vec2 uv = (gl_FragCoord.xy * 2.0 - uResolution) / min(uResolution.x, uResolution.y);
+    uv *= 1.0 - 0.16 * uScroll;
+    
+    float fov = mix(1.70, 2.25, isMobile);
+
+    // Exact Interstellar 3.4-degree shallow perspective & 4.5-degree roll
+    float yaw = -0.15 + uMouse.x * 0.08;
+    float pitch = 0.052 + uMouse.y * 0.04; // 3 degrees edge-on view
+    float roll = 0.08; 
+    
+    vec3 ro = vec3(sin(yaw) * 8.6, sin(pitch) * 8.6, cos(yaw) * 8.6);
+    vec3 target = vec3(0.0, -0.01, 0.0);
+    
+    vec3 fw = normalize(target - ro);
+    vec3 upWorld = normalize(vec3(sin(roll), cos(roll), 0.0));
+    vec3 rt = normalize(cross(fw, upWorld));
+    vec3 up = normalize(cross(rt, fw));
+    vec3 rd = normalize(fw * fov + rt * uv.x + up * uv.y);
+
+    vec3 p = ro, v = rd;
+    vec3 color = vec3(0.0);
+    float trans = 1.0;
+    float minR = 100.0;
+    float horizon = RS * 1.02;
+    bool captured = false;
+    int diskHits = 0;
+
+    // Relativistic 3D Ray-Marching
+    for(int i = 0; i < MAX_STEPS; i++){
+        float r = length(p);
+        minR = min(minR, r);
+
+        if(r < horizon){
+            captured = true;
+            break;
+        }
+
+        float dt = clamp(r * 0.040, 0.014, 0.20);
+        
+        vec3 a0 = rayAccel(p, v);
+        vec3 vm = normalize(v + a0 * (dt * 0.5));
+        vec3 pm = p + v * (dt * 0.5);
+        vec3 am = rayAccel(pm, vm);
+        vec3 vn = normalize(v + am * dt);
+        vec3 pn = p + vm * dt;
+
+        // Equatorial plane crossing (y = 0)
+        if((p.y * pn.y) < 0.0 && trans > 0.02 && diskHits < 3){
+            float t = -p.y / (pn.y - p.y);
+            vec3 hit = mix(p, pn, t);
+            vec4 diskSample = sampleDisk(hit, vn);
+            if(diskSample.a > 0.0){
+                color += trans * diskSample.rgb;
+                trans *= (1.0 - diskSample.a);
+                diskHits++;
+            }
+        }
+
+        p = pn;
+        v = vn;
+        if(r > 24.0) break;
+    }
+
+    vec3 bg = starfield(v);
+    if(!captured) color += bg * trans;
+
+    // Razor-thin natural photon ring hugging the shadow boundary
+    float prDist = abs(minR - horizon * 1.35);
+    float photonRing = exp(-prDist * prDist * 600.0) * 1.35;
+    color += vec3(1.0, 0.95, 0.86) * photonRing;
+
+    // 100% Pure Round Black Shadow Core
+    if(captured){
+        if(diskHits == 0) color = vec3(0.0);
+        else color = mix(vec3(0.0), color, 0.45);
+    }
+
+    // Volumetric glow & tone-mapping
+    color += vec3(1.0, 0.48, 0.12) * pow(clamp(1.0 - trans, 0.0, 1.0), 2.2) * 0.14;
+    color = vec3(1.0) - exp(-color * 1.35);
+    color = pow(max(color, 0.0), vec3(0.92));
+    
+    // Soft vignette
+    color *= 1.0 - 0.24 * dot(uv * 0.45, uv * 0.45);
+
+    gl_FragColor = vec4(color, 1.0);
+}`;
+
+function compile(type, src){
+    const sh = gl.createShader(type);
+    gl.shaderSource(sh, src);
+    gl.compileShader(sh);
+    if(!gl.getShaderParameter(sh, gl.COMPILE_STATUS)){
+        console.error('Shader compile error:', gl.getShaderInfoLog(sh));
+        gl.deleteShader(sh);
+        return null;
+    }
+    return sh;
+}
+
+const vs = compile(gl.VERTEX_SHADER, vertex), fs = compile(gl.FRAGMENT_SHADER, fragment);
+if (!vs || !fs) return;
+const program = gl.createProgram();
+gl.attachShader(program, vs); gl.attachShader(program, fs); gl.linkProgram(program);
+if (!gl.getProgramParameter(program, gl.LINK_STATUS)) return;
+gl.useProgram(program);
+
+const buffer = gl.createBuffer();
+gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, -1,1, 1,1]), gl.STATIC_DRAW);
+const loc = gl.getAttribLocation(program, 'aPosition');
+gl.enableVertexAttribArray(loc);
+gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+
+const U = {
+    r: gl.getUniformLocation(program, 'uResolution'),
+    t: gl.getUniformLocation(program, 'uTime'),
+    m: gl.getUniformLocation(program, 'uMouse'),
+    s: gl.getUniformLocation(program, 'uScroll')
+};
+
+let mx = 0, my = 0, tx = 0, ty = 0, scroll = 0, visible = true, raf = 0, start = performance.now(), last = 0;
+const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+const mobile = () => window.innerWidth < 700;
+
+function resize(){
+    const dpr = Math.min(window.devicePixelRatio || 1, mobile() ? 1.0 : 1.4);
+    const w = Math.max(2, Math.round(hero.clientWidth * dpr)), h = Math.max(2, Math.round(hero.clientHeight * dpr));
+    if(canvas.width !== w || canvas.height !== h){
+        canvas.width = w; canvas.height = h;
+        gl.viewport(0, 0, w, h);
+    }
+}
+
+function draw(now){
+    if(!visible || document.hidden){ raf = requestAnimationFrame(draw); return; }
+    if(!reduce || now - last > 1000/20){
+        last = now;
+        mx += (tx - mx) * 0.045;
+        my += (ty - my) * 0.045;
+        const maxScroll = Math.max(hero.clientHeight, 1);
+        scroll += (Math.min(Math.max(window.scrollY / maxScroll, 0), 1) - scroll) * 0.06;
+
+        gl.uniform2f(U.r, canvas.width, canvas.height);
+        gl.uniform1f(U.t, reduce ? 0 : (now - start) * 0.001);
+        gl.uniform2f(U.m, mx, my);
+        gl.uniform1f(U.s, scroll);
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    }
+    raf = requestAnimationFrame(draw);
+}
+
+if('ResizeObserver' in window){
+    new ResizeObserver(resize).observe(hero);
+} else {
+    window.addEventListener('resize', resize, { passive: true });
+}
+
+hero.addEventListener('pointermove', e => {
+    if(e.pointerType === 'touch') return;
+    const r = hero.getBoundingClientRect();
+    tx = ((e.clientX - r.left) / r.width - 0.5) * 2.0;
+    ty = -((e.clientY - r.top) / r.height - 0.5) * 2.0;
+}, { passive: true });
+
+hero.addEventListener('pointerleave', () => { tx = 0; ty = 0; }, { passive: true });
+if('IntersectionObserver' in window) new IntersectionObserver(entries => { visible = entries[0].isIntersecting; }).observe(hero);
+document.addEventListener('visibilitychange', () => { if(!document.hidden && !raf) raf = requestAnimationFrame(draw); });
+
+resize();
+raf = requestAnimationFrame(draw);
+})();
+</script>
+</body>
+</html>
